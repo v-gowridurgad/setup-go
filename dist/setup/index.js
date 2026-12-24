@@ -98447,6 +98447,7 @@ function isCacheFeatureAvailable() {
 
 
 
+
 const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDependencyPath) => {
     const packageManagerInfo = await getPackageManagerInfo(packageManager);
     const platform = process.env.RUNNER_OS;
@@ -98463,15 +98464,26 @@ const cache_restore_restoreCache = async (versionSpec, packageManager, cacheDepe
     const primaryKey = `setup-go-${platform}-${arch}-${linuxVersion}go-${versionSpec}-${fileHash}`;
     core_debug(`primary key is ${primaryKey}`);
     saveState(State.CachePrimaryKey, primaryKey);
-    const cacheKey = await restoreCache(cachePaths, primaryKey);
+    const restoreId = (0,external_node_crypto_.createHash)('sha256')
+        .update(JSON.stringify([primaryKey, cachePaths.map(p => external_path_default().resolve(p))]))
+        .digest('hex');
+    // Export the matched key so later setup-go steps in this job can reuse it.
+    const restoredKeyVariable = `SETUP_GO_RESTORED_CACHE_${restoreId}`;
+    const restoredKey = process.env[restoredKeyVariable];
+    const cacheKey = restoredKey || (await restoreCache(cachePaths, primaryKey));
     setOutput(Outputs.CacheHit, Boolean(cacheKey));
     if (!cacheKey) {
         core_info(`Cache is not found`);
-        setOutput(Outputs.CacheHit, false);
         return;
     }
     saveState(State.CacheMatchedKey, cacheKey);
-    core_info(`Cache restored from key: ${cacheKey}`);
+    if (restoredKey) {
+        core_info(`Cache already restored in this job from key: ${cacheKey}`);
+    }
+    else {
+        exportVariable(restoredKeyVariable, cacheKey);
+        core_info(`Cache restored from key: ${cacheKey}`);
+    }
 };
 const findDependencyFile = (packageManager) => {
     const dependencyFile = packageManager.dependencyFilePattern;
