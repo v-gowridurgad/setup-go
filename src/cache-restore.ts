@@ -1,6 +1,7 @@
 import * as cache from '@actions/cache';
 import * as core from '@actions/core';
 import * as glob from '@actions/glob';
+import {createHash} from 'node:crypto';
 import path from 'path';
 import fs from 'fs';
 
@@ -37,17 +38,28 @@ export const restoreCache = async (
 
   core.saveState(State.CachePrimaryKey, primaryKey);
 
-  const cacheKey = await cache.restoreCache(cachePaths, primaryKey);
+  const restoreId = createHash('sha256')
+    .update(JSON.stringify([primaryKey, cachePaths.map(p => path.resolve(p))]))
+    .digest('hex');
+  // Export the matched key so later setup-go steps in this job can reuse it.
+  const restoredKeyVariable = `SETUP_GO_RESTORED_CACHE_${restoreId}`;
+  const restoredKey = process.env[restoredKeyVariable];
+  const cacheKey =
+    restoredKey || (await cache.restoreCache(cachePaths, primaryKey));
   core.setOutput(Outputs.CacheHit, Boolean(cacheKey));
 
   if (!cacheKey) {
     core.info(`Cache is not found`);
-    core.setOutput(Outputs.CacheHit, false);
     return;
   }
 
   core.saveState(State.CacheMatchedKey, cacheKey);
-  core.info(`Cache restored from key: ${cacheKey}`);
+  if (restoredKey) {
+    core.info(`Cache already restored in this job from key: ${cacheKey}`);
+  } else {
+    core.exportVariable(restoredKeyVariable, cacheKey);
+    core.info(`Cache restored from key: ${cacheKey}`);
+  }
 };
 
 const findDependencyFile = (packageManager: PackageManagerInfo) => {
